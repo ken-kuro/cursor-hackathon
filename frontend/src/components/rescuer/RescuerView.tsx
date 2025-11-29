@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSocket } from '../../hooks/useSocket';
 import { useGeolocation } from '../../hooks/useGeolocation';
+import { useDemoMode, useToast } from '../../App';
 import { getRescuers, createRescuer, logDelivery } from '../../lib/api';
 import type { Incident, Rescuer, SupplyNeeds } from '../../types';
 import { IncidentMap } from '../map/IncidentMap';
@@ -23,7 +24,12 @@ export function RescuerView({ onLogout }: RescuerViewProps) {
     cancelAssignment,
   } = useSocket();
 
-  const { location: geoLocation, requestLocation } = useGeolocation({ watchPosition: true });
+  const { location: realGeoLocation, requestLocation } = useGeolocation({ watchPosition: true });
+  const { isDemoMode, demoLocation, setTargetLocation, setSimulatedDistance } = useDemoMode();
+  const { showToast } = useToast();
+  
+  // Use demo location when in demo mode, otherwise use real geolocation
+  const geoLocation = isDemoMode ? demoLocation : realGeoLocation;
 
   const [viewState, setViewState] = useState<'select' | 'map' | 'mission' | 'delivery'>('select');
   const [availableRescuers, setAvailableRescuers] = useState<Rescuer[]>([]);
@@ -35,14 +41,14 @@ export function RescuerView({ onLogout }: RescuerViewProps) {
     getRescuers().then(setAvailableRescuers).catch(console.error);
   }, []);
 
-  // Request geolocation when logged in
+  // Request geolocation when logged in (only if not in demo mode)
   useEffect(() => {
-    if (currentRescuer && !geoLocation) {
+    if (currentRescuer && !geoLocation && !isDemoMode) {
       requestLocation();
     }
-  }, [currentRescuer, geoLocation, requestLocation]);
+  }, [currentRescuer, geoLocation, requestLocation, isDemoMode]);
 
-  // Send location updates
+  // Send location updates (works with both real and demo locations)
   useEffect(() => {
     if (currentRescuer && geoLocation) {
       updateLocation(geoLocation);
@@ -75,16 +81,31 @@ export function RescuerView({ onLogout }: RescuerViewProps) {
     acceptAssignment(incident.id);
     setSelectedIncident(null);
     setViewState('mission');
+    showToast(`Mission accepted: ${incident.locationName}`, 'success');
+    
+    // Set target location for demo mode
+    if (isDemoMode) {
+      setTargetLocation(incident.coordinates);
+      setSimulatedDistance(100); // Start far away
+    }
   };
 
   const handleCompleteMission = async () => {
     if (currentMission && currentRescuer && Object.values(deliveryForm).some(v => v && v > 0)) {
       await logDelivery(currentMission.id, currentRescuer.id, deliveryForm);
+      showToast('Delivery logged successfully!', 'success');
     }
     cancelAssignment();
     updateStatus('available');
     setDeliveryForm({});
     setViewState('map');
+    showToast('Mission completed. Ready for next assignment.', 'info');
+    
+    // Clear target location for demo mode
+    if (isDemoMode) {
+      setTargetLocation(null);
+      setSimulatedDistance(100);
+    }
   };
 
   // Select Rescuer Screen
@@ -148,8 +169,18 @@ export function RescuerView({ onLogout }: RescuerViewProps) {
           cancelAssignment();
           updateStatus('available');
           setViewState('map');
+          showToast('Mission cancelled', 'warning');
+          // Clear target location for demo mode
+          if (isDemoMode) {
+            setTargetLocation(null);
+            setSimulatedDistance(100);
+          }
         }}
-        onArrived={() => updateStatus('on_site')}
+        onArrived={() => {
+          updateStatus('on_site');
+          showToast('Arrived on site! Log your delivery.', 'success');
+        }}
+        userLocation={geoLocation}
       />
     );
   }
@@ -170,7 +201,11 @@ export function RescuerView({ onLogout }: RescuerViewProps) {
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-green-400' : 'bg-red-400'}`} />
               {currentRescuer.status}
-              {geoLocation && <span className="text-green-400">• 📍 GPS</span>}
+              {geoLocation && (
+                <span className={isDemoMode ? 'text-purple-400' : 'text-green-400'}>
+                  • {isDemoMode ? '🎮 Demo' : '📍 GPS'}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -272,7 +307,8 @@ function MissionScreen({
   onDeliveryChange,
   onComplete, 
   onCancel,
-  onArrived 
+  onArrived,
+  userLocation
 }: { 
   incident: Incident; 
   rescuer: Rescuer;
@@ -281,26 +317,62 @@ function MissionScreen({
   onComplete: () => void; 
   onCancel: () => void;
   onArrived: () => void;
+  userLocation: { lat: number; lng: number } | null;
 }) {
   const isOnSite = rescuer.status === 'on_site';
   const satColor = incident.saturation.score < 0.3 ? 'bg-red-500' 
     : incident.saturation.score < 0.6 ? 'bg-orange-500'
     : incident.saturation.score < 0.9 ? 'bg-yellow-500' : 'bg-green-500';
 
+  const openGoogleMapsNavigation = () => {
+    const origin = userLocation 
+      ? `${userLocation.lat},${userLocation.lng}` 
+      : '';
+    const destination = `${incident.coordinates.lat},${incident.coordinates.lng}`;
+    const url = origin 
+      ? `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=driving`
+      : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`;
+    window.open(url, '_blank');
+  };
+
   return (
     <div className="min-h-screen bg-slate-900 flex flex-col">
       {/* Status Header */}
       <div className={`px-4 py-4 ${isOnSite ? 'bg-green-600' : 'bg-orange-500'}`}>
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center">
-            {isOnSite ? '📍' : '🚗'}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center">
+              {isOnSite ? '📍' : '🚗'}
+            </div>
+            <div>
+              <h1 className="font-bold text-white text-lg">{isOnSite ? 'On Site' : 'En Route'}</h1>
+              <p className="text-white/80 text-sm">{incident.locationName}</p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-bold text-white text-lg">{isOnSite ? 'On Site' : 'En Route'}</h1>
-            <p className="text-white/80 text-sm">{incident.locationName}</p>
-          </div>
+          {!isOnSite && (
+            <button
+              onClick={openGoogleMapsNavigation}
+              className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg text-white font-medium transition-colors"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
+              </svg>
+              Navigate
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Mini Map showing the destination */}
+      {!isOnSite && (
+        <div className="h-48 bg-slate-800 relative">
+          <MissionMap 
+            incident={incident} 
+            userLocation={userLocation}
+            onNavigate={openGoogleMapsNavigation}
+          />
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 p-4 overflow-y-auto">
@@ -386,6 +458,99 @@ function MissionScreen({
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// Mini map component for mission view
+function MissionMap({ 
+  incident, 
+  userLocation,
+  onNavigate 
+}: { 
+  incident: Incident; 
+  userLocation: { lat: number; lng: number } | null;
+  onNavigate: () => void;
+}) {
+  const satColor = incident.saturation.score < 0.3 ? 'bg-red-500' 
+    : incident.saturation.score < 0.6 ? 'bg-orange-500'
+    : incident.saturation.score < 0.9 ? 'bg-yellow-500' : 'bg-green-500';
+
+  // Calculate simple distance if we have user location
+  const distance = userLocation 
+    ? Math.sqrt(
+        Math.pow((incident.coordinates.lat - userLocation.lat) * 111, 2) + 
+        Math.pow((incident.coordinates.lng - userLocation.lng) * 111 * Math.cos(userLocation.lat * Math.PI / 180), 2)
+      ).toFixed(1)
+    : null;
+
+  return (
+    <div className="w-full h-full relative bg-slate-900 overflow-hidden">
+      {/* Grid Background */}
+      <div className="absolute inset-0 opacity-20">
+        <svg className="w-full h-full">
+          <defs>
+            <pattern id="mission-grid" width="30" height="30" patternUnits="userSpaceOnUse">
+              <path d="M 30 0 L 0 0 0 30" fill="none" stroke="currentColor" strokeWidth="0.5" className="text-slate-600" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#mission-grid)" />
+        </svg>
+      </div>
+
+      {/* Visual Route Line */}
+      <svg className="absolute inset-0 w-full h-full">
+        <defs>
+          <linearGradient id="routeGradient" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#22c55e" />
+            <stop offset="100%" stopColor="#ef4444" />
+          </linearGradient>
+        </defs>
+        <line 
+          x1="20%" y1="80%" 
+          x2="80%" y2="30%" 
+          stroke="url(#routeGradient)" 
+          strokeWidth="3" 
+          strokeDasharray="10,5"
+          className="animate-pulse"
+        />
+      </svg>
+
+      {/* User Location Marker */}
+      {userLocation && (
+        <div className="absolute bottom-4 left-[20%] transform -translate-x-1/2">
+          <div className="w-8 h-8 bg-green-500 rounded-full border-3 border-white shadow-lg flex items-center justify-center animate-pulse">
+            <span className="text-sm">🚗</span>
+          </div>
+          <div className="text-xs text-green-400 mt-1 text-center">You</div>
+        </div>
+      )}
+
+      {/* Destination Marker */}
+      <div className="absolute top-[30%] right-[20%] transform translate-x-1/2">
+        <div className={`w-12 h-12 ${satColor} rounded-full border-3 border-white shadow-lg flex items-center justify-center animate-bounce`}>
+          <span className="text-white font-bold text-xs">{Math.round(incident.saturation.score * 100)}%</span>
+        </div>
+        <div className="text-xs text-white mt-1 text-center truncate max-w-[100px]">{incident.locationName}</div>
+      </div>
+
+      {/* Distance Indicator */}
+      {distance && (
+        <div className="absolute top-2 left-2 bg-slate-800/90 px-3 py-1.5 rounded-lg">
+          <span className="text-white text-sm font-medium">📍 {distance} km away</span>
+        </div>
+      )}
+
+      {/* Navigate Button Overlay */}
+      <button
+        onClick={onNavigate}
+        className="absolute bottom-2 right-2 flex items-center gap-2 px-3 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg text-white text-sm font-medium transition-colors shadow-lg"
+      >
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M21.71 11.29l-9-9a.996.996 0 00-1.41 0l-9 9a.996.996 0 000 1.41l9 9c.39.39 1.02.39 1.41 0l9-9a.996.996 0 000-1.41zM14 14.5V12h-4v3H8v-4c0-.55.45-1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/>
+        </svg>
+        Open in Google Maps
+      </button>
     </div>
   );
 }
