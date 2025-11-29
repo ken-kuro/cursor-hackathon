@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSocket } from '../../hooks/useSocket';
 import { getStats } from '../../lib/api';
-import type { Incident } from '../../types';
+import type { Incident, Rescuer, SupplyNeeds } from '../../types';
 import { IncidentMap } from '../map/IncidentMap';
 import { MessageTriage } from './MessageTriage';
 import { URGENCY_LABELS, formatPercent } from '../../types';
@@ -10,10 +10,13 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
+type RightPanelTab = 'incidents' | 'rescuers' | 'inventory';
+
 export function CoordinatorDashboard({ onLogout }: DashboardProps) {
   const { isConnected, incidents, rescuers } = useSocket();
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [showTriage, setShowTriage] = useState(false);
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('incidents');
   const [stats, setStats] = useState({ activeIncidents: 0, criticalIncidents: 0, activeRescuers: 0 });
 
   useEffect(() => {
@@ -34,6 +37,33 @@ export function CoordinatorDashboard({ onLogout }: DashboardProps) {
   }, []);
 
   const activeIncidents = incidents.filter(i => i.status !== 'closed' && i.status !== 'satisfied');
+  const activeRescuers = rescuers.filter(r => r.status !== 'offline');
+
+  // Calculate total supply needs and deliveries
+  const supplyOverview = useMemo(() => {
+    const totals = {
+      needed: { food: 0, water: 0, medical: 0, shelter: 0, rescue: 0 } as SupplyNeeds,
+      delivered: { food: 0, water: 0, medical: 0, shelter: 0, rescue: 0 } as SupplyNeeds,
+    };
+    
+    for (const incident of activeIncidents) {
+      totals.needed.food += incident.needs.food;
+      totals.needed.water += incident.needs.water;
+      totals.needed.medical += incident.needs.medical;
+      totals.needed.shelter += incident.needs.shelter;
+      totals.needed.rescue += incident.needs.rescue;
+      
+      for (const delivery of incident.deliveries) {
+        totals.delivered.food += delivery.supplies.food || 0;
+        totals.delivered.water += delivery.supplies.water || 0;
+        totals.delivered.medical += delivery.supplies.medical || 0;
+        totals.delivered.shelter += delivery.supplies.shelter || 0;
+        totals.delivered.rescue += delivery.supplies.rescue || 0;
+      }
+    }
+    
+    return totals;
+  }, [activeIncidents]);
 
   return (
     <div className="h-screen flex flex-col bg-slate-900">
@@ -112,7 +142,7 @@ export function CoordinatorDashboard({ onLogout }: DashboardProps) {
         </div>
 
         {/* Right Panel */}
-        <div className="w-80 bg-slate-800 border-l border-slate-700 flex flex-col">
+        <div className="w-96 bg-slate-800 border-l border-slate-700 flex flex-col">
           {showTriage ? (
             <div className="flex-1 overflow-y-auto p-4">
               <div className="flex items-center justify-between mb-4">
@@ -124,21 +154,85 @@ export function CoordinatorDashboard({ onLogout }: DashboardProps) {
           ) : selectedIncident ? (
             <IncidentDetail incident={selectedIncident} onClose={() => setSelectedIncident(null)} />
           ) : (
-            <div className="flex-1 overflow-y-auto p-4">
-              <h2 className="font-semibold text-white mb-4">Active Incidents ({activeIncidents.length})</h2>
-              <div className="space-y-2">
-                {activeIncidents
-                  .sort((a, b) => (b.urgencyWeight * (1 - b.saturation.score)) - (a.urgencyWeight * (1 - a.saturation.score)))
-                  .map(incident => (
-                    <IncidentListItem
-                      key={incident.id}
-                      incident={incident}
-                      onClick={() => setSelectedIncident(incident)}
-                      isSelected={false}
-                    />
-                  ))}
+            <>
+              {/* Tab Buttons */}
+              <div className="flex border-b border-slate-700">
+                <button
+                  onClick={() => setRightPanelTab('incidents')}
+                  className={`flex-1 py-3 text-sm font-medium transition-colors ${
+                    rightPanelTab === 'incidents'
+                      ? 'text-orange-400 border-b-2 border-orange-400 bg-slate-700/50'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  🚨 Incidents ({activeIncidents.length})
+                </button>
+                <button
+                  onClick={() => setRightPanelTab('rescuers')}
+                  className={`flex-1 py-3 text-sm font-medium transition-colors ${
+                    rightPanelTab === 'rescuers'
+                      ? 'text-green-400 border-b-2 border-green-400 bg-slate-700/50'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  🚗 Rescuers ({activeRescuers.length})
+                </button>
+                <button
+                  onClick={() => setRightPanelTab('inventory')}
+                  className={`flex-1 py-3 text-sm font-medium transition-colors ${
+                    rightPanelTab === 'inventory'
+                      ? 'text-blue-400 border-b-2 border-blue-400 bg-slate-700/50'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  📦 Supplies
+                </button>
               </div>
-            </div>
+
+              {/* Tab Content */}
+              <div className="flex-1 overflow-y-auto p-4">
+                {rightPanelTab === 'incidents' && (
+                  <div className="space-y-2">
+                    {activeIncidents.length === 0 ? (
+                      <div className="text-center py-8 text-slate-400">
+                        <p className="text-4xl mb-2">✅</p>
+                        <p>No active incidents</p>
+                      </div>
+                    ) : (
+                      activeIncidents
+                        .sort((a, b) => (b.urgencyWeight * (1 - b.saturation.score)) - (a.urgencyWeight * (1 - a.saturation.score)))
+                        .map(incident => (
+                          <IncidentListItem
+                            key={incident.id}
+                            incident={incident}
+                            onClick={() => setSelectedIncident(incident)}
+                            isSelected={false}
+                          />
+                        ))
+                    )}
+                  </div>
+                )}
+
+                {rightPanelTab === 'rescuers' && (
+                  <div className="space-y-2">
+                    {activeRescuers.length === 0 ? (
+                      <div className="text-center py-8 text-slate-400">
+                        <p className="text-4xl mb-2">🚗</p>
+                        <p>No active rescuers</p>
+                      </div>
+                    ) : (
+                      activeRescuers.map(rescuer => (
+                        <RescuerListItem key={rescuer.id} rescuer={rescuer} />
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {rightPanelTab === 'inventory' && (
+                  <SupplyOverview supplyOverview={supplyOverview} />
+                )}
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -287,6 +381,127 @@ function IncidentDetail({ incident, onClose }: { incident: Incident; onClose: ()
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function RescuerListItem({ rescuer }: { rescuer: Rescuer }) {
+  const statusColors: Record<string, string> = {
+    available: 'bg-green-500',
+    en_route: 'bg-orange-500',
+    on_site: 'bg-yellow-500',
+    returning: 'bg-blue-500',
+    offline: 'bg-slate-500',
+  };
+
+  const statusLabels: Record<string, string> = {
+    available: 'Available',
+    en_route: 'En Route',
+    on_site: 'On Site',
+    returning: 'Returning',
+    offline: 'Offline',
+  };
+
+  return (
+    <div className="bg-slate-700/50 border border-slate-600 rounded-lg p-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">
+            {rescuer.vehicleType === 'truck' ? '🚛' :
+             rescuer.vehicleType === 'boat' ? '🚤' :
+             rescuer.vehicleType === 'motorcycle' ? '🏍️' :
+             rescuer.vehicleType === 'helicopter' ? '🚁' : '🚗'}
+          </span>
+          <div>
+            <h3 className="font-medium text-white text-sm">{rescuer.name}</h3>
+            <p className="text-slate-400 text-xs">{rescuer.completedDeliveries} deliveries</p>
+          </div>
+        </div>
+        <div className={`px-2 py-1 rounded text-xs text-white ${statusColors[rescuer.status]}`}>
+          {statusLabels[rescuer.status]}
+        </div>
+      </div>
+      {rescuer.currentAssignment && (
+        <div className="mt-2 pt-2 border-t border-slate-600">
+          <p className="text-xs text-slate-400">
+            📍 Currently assigned to mission
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SupplyOverview({ supplyOverview }: { supplyOverview: { needed: SupplyNeeds; delivered: SupplyNeeds } }) {
+  const categories = [
+    { key: 'food' as const, icon: '🍚', label: 'Food (meals)' },
+    { key: 'water' as const, icon: '💧', label: 'Water (liters)' },
+    { key: 'medical' as const, icon: '🏥', label: 'Medical Kits' },
+    { key: 'shelter' as const, icon: '🏠', label: 'Shelter (people)' },
+    { key: 'rescue' as const, icon: '🚁', label: 'Rescue (people)' },
+  ];
+
+  const totalNeeded = Object.values(supplyOverview.needed).reduce((a, b) => a + b, 0);
+  const totalDelivered = Object.values(supplyOverview.delivered).reduce((a, b) => a + b, 0);
+  const overallProgress = totalNeeded > 0 ? totalDelivered / totalNeeded : 0;
+
+  return (
+    <div className="space-y-4">
+      {/* Overall Progress */}
+      <div className="bg-slate-700/50 rounded-lg p-4">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-white font-medium">Overall Progress</span>
+          <span className="text-2xl font-bold text-white">{Math.round(overallProgress * 100)}%</span>
+        </div>
+        <div className="h-3 bg-slate-600 rounded-full overflow-hidden">
+          <div
+            className={`h-full transition-all ${
+              overallProgress < 0.3 ? 'bg-red-500' :
+              overallProgress < 0.6 ? 'bg-orange-500' :
+              overallProgress < 0.9 ? 'bg-yellow-500' : 'bg-green-500'
+            }`}
+            style={{ width: `${overallProgress * 100}%` }}
+          />
+        </div>
+      </div>
+
+      {/* By Category */}
+      <div className="space-y-3">
+        <h3 className="text-slate-400 text-sm font-medium">Supply Status by Category</h3>
+        {categories.map(cat => {
+          const needed = supplyOverview.needed[cat.key];
+          const delivered = supplyOverview.delivered[cat.key];
+          const progress = needed > 0 ? delivered / needed : 0;
+          const gap = needed - delivered;
+
+          return (
+            <div key={cat.key} className="bg-slate-700/30 rounded-lg p-3">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <span>{cat.icon}</span>
+                  <span className="text-slate-300 text-sm">{cat.label}</span>
+                </div>
+                <span className="text-white text-sm font-medium">
+                  {delivered.toLocaleString()} / {needed.toLocaleString()}
+                </span>
+              </div>
+              <div className="h-2 bg-slate-600 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    progress < 0.3 ? 'bg-red-500' :
+                    progress < 0.6 ? 'bg-orange-500' :
+                    progress < 0.9 ? 'bg-yellow-500' : 'bg-green-500'
+                  }`}
+                  style={{ width: `${Math.min(progress, 1) * 100}%` }}
+                />
+              </div>
+              {gap > 0 && (
+                <p className="text-red-400 text-xs mt-1">⚠️ {gap.toLocaleString()} still needed</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
