@@ -36,6 +36,36 @@ export function useSocket(): UseSocketReturn {
   const [currentRescuer, setCurrentRescuer] = useState<Rescuer | null>(null);
   const [recommendations, setRecommendations] = useState<UseSocketReturn['recommendations']>([]);
 
+  // Fetch initial data via REST API (for coordinators who don't login)
+  useEffect(() => {
+    const fetchInitialData = async () => {
+      try {
+        const [incidentsRes, rescuersRes] = await Promise.all([
+          fetch(`${SOCKET_URL}/api/incidents`),
+          fetch(`${SOCKET_URL}/api/rescuers`),
+        ]);
+        
+        if (incidentsRes.ok) {
+          const incidentsData = await incidentsRes.json();
+          if (incidentsData.success && incidentsData.data) {
+            setIncidents(incidentsData.data);
+          }
+        }
+        
+        if (rescuersRes.ok) {
+          const rescuersData = await rescuersRes.json();
+          if (rescuersData.success && rescuersData.data) {
+            setRescuers(rescuersData.data);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch initial data:', error);
+      }
+    };
+    
+    fetchInitialData();
+  }, []);
+
   useEffect(() => {
     // Create socket connection
     const socket = io(SOCKET_URL, {
@@ -52,6 +82,14 @@ export function useSocket(): UseSocketReturn {
     socket.on('disconnect', () => {
       console.log('Socket disconnected');
       setIsConnected(false);
+    });
+    
+    // Handle demo reset event - refetch all data
+    socket.on('demo:reset', (data: { incidents: Incident[]; rescuers: Rescuer[] }) => {
+      console.log('Demo reset received');
+      setIncidents(data.incidents);
+      setRescuers(data.rescuers);
+      setCurrentRescuer(null);
     });
 
     // Auth events
