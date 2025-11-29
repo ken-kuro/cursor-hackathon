@@ -439,3 +439,136 @@ class Store {
 // Export singleton instance
 export const store = new Store();
 
+// Reset function that can be called to reinitialize the store
+export function resetStore(): void {
+  // Clear all data
+  const incidents = store.getAllIncidents();
+  const rescuers = store.getAllRescuers();
+  
+  for (const incident of incidents) {
+    store.deleteIncident(incident.id);
+  }
+  for (const rescuer of rescuers) {
+    store.deleteRescuer(rescuer.id);
+  }
+  
+  // Reinitialize with seed data by creating a new store instance won't work with singleton
+  // So we need to manually re-seed
+  const sampleIncidents = [
+    {
+      coordinates: { lat: 10.7769, lng: 106.7009 },
+      locationName: 'Bình Thạnh - Riverside Area',
+      accessibilityScore: 0.3,
+      needs: { food: 500, water: 2000, medical: 50, shelter: 100, rescue: 15 },
+      urgencyWeight: 5 as const,
+      populationAffected: 250,
+      source: 'official_agency' as const,
+      viralityScore: 0.8,
+    },
+    {
+      coordinates: { lat: 10.7725, lng: 106.6980 },
+      locationName: 'Chợ Bến Thành Area',
+      accessibilityScore: 0.7,
+      needs: { food: 300, water: 1000, medical: 30, shelter: 50, rescue: 0 },
+      urgencyWeight: 3 as const,
+      populationAffected: 150,
+      source: 'coordinator' as const,
+      viralityScore: 0.5,
+    },
+    {
+      coordinates: { lat: 10.8031, lng: 106.7144 },
+      locationName: 'Thảo Điền School',
+      accessibilityScore: 0.8,
+      needs: { food: 200, water: 500, medical: 20, shelter: 80, rescue: 0 },
+      urgencyWeight: 4 as const,
+      populationAffected: 120,
+      source: 'user_report' as const,
+      viralityScore: 0.3,
+    },
+    {
+      coordinates: { lat: 10.7503, lng: 106.6637 },
+      locationName: 'Quận 8 - Canal District',
+      accessibilityScore: 0.2,
+      needs: { food: 100, water: 400, medical: 40, shelter: 30, rescue: 25 },
+      urgencyWeight: 5 as const,
+      populationAffected: 60,
+      source: 'ai_parsed' as const,
+      viralityScore: 0.1,
+    },
+    {
+      coordinates: { lat: 10.8556, lng: 106.6271 },
+      locationName: 'Tân Bình Industrial Zone',
+      accessibilityScore: 0.6,
+      needs: { food: 150, water: 600, medical: 15, shelter: 20, rescue: 5 },
+      urgencyWeight: 2 as const,
+      populationAffected: 45,
+      source: 'coordinator' as const,
+      viralityScore: 0.2,
+    },
+    {
+      coordinates: { lat: 10.7628, lng: 106.6824 },
+      locationName: 'Chùa Vĩnh Nghiêm Shelter',
+      accessibilityScore: 0.9,
+      needs: { food: 400, water: 1500, medical: 25, shelter: 200, rescue: 0 },
+      urgencyWeight: 3 as const,
+      populationAffected: 300,
+      source: 'official_agency' as const,
+      viralityScore: 0.6,
+    },
+  ];
+
+  for (const input of sampleIncidents) {
+    store.createIncident(input);
+  }
+
+  const sampleRescuers = [
+    {
+      name: 'Alpha Team Leader',
+      phone: '+66-81-234-5678',
+      capacity: { food: 100, water: 200, medical: 10 },
+      vehicleType: 'truck' as const,
+      canRescue: true,
+      role: 'coordinator' as const,
+    },
+    {
+      name: 'Volunteer Unit 1',
+      capacity: { food: 50, water: 100 },
+      vehicleType: 'car' as const,
+      canRescue: false,
+      role: 'rescuer' as const,
+    },
+    {
+      name: 'Medical Response Team',
+      capacity: { medical: 50, water: 50 },
+      vehicleType: 'car' as const,
+      canRescue: true,
+      role: 'rescuer' as const,
+    },
+    {
+      name: 'Boat Rescue Unit',
+      capacity: { rescue: 10, water: 100 },
+      vehicleType: 'boat' as const,
+      canRescue: true,
+      role: 'rescuer' as const,
+    },
+    {
+      name: 'Community Volunteer',
+      capacity: { food: 30, water: 50 },
+      vehicleType: 'motorcycle' as const,
+      canRescue: false,
+      role: 'rescuer' as const,
+    },
+  ];
+
+  for (const input of sampleRescuers) {
+    const rescuer = store.createRescuer(input);
+    store.updateRescuer(rescuer.id, {
+      currentLocation: {
+        lat: 10.78 + (Math.random() - 0.5) * 0.05,
+        lng: 106.69 + (Math.random() - 0.5) * 0.05,
+      },
+      status: 'available',
+    });
+  }
+}
+

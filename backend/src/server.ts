@@ -7,7 +7,7 @@ import { createIncidentRoutes } from './routes/incidents.js';
 import { createRescuerRoutes } from './routes/rescuers.js';
 import { createMessageRoutes } from './routes/messages.js';
 import { setupSocketHandlers } from './socket/handlers.js';
-import { store } from './store.js';
+import { store, resetStore } from './store.js';
 import { getIncidentsNeedingAttention } from './services/routing.js';
 
 const PORT = process.env.PORT || 3001;
@@ -72,6 +72,28 @@ app.get('/api/stats', (_req, res) => {
       totalRescuers: rescuers.length,
       activeRescuers: rescuers.filter((r) => r.status !== 'offline').length,
       assignedRescuers: rescuers.filter((r) => r.currentAssignment !== null).length,
+    },
+  });
+});
+
+// Reset demo data - useful for hackathon presentations
+app.post('/api/reset', (_req, res) => {
+  console.log('🔄 Resetting demo data...');
+  resetStore();
+  
+  // Broadcast reset event to all connected clients
+  io.emit('demo:reset', { 
+    message: 'Demo data has been reset',
+    incidents: store.getAllIncidents(),
+    rescuers: store.getAllRescuers(),
+  });
+
+  res.json({
+    success: true,
+    message: 'Demo data reset successfully',
+    data: {
+      incidents: store.getAllIncidents().length,
+      rescuers: store.getAllRescuers().length,
     },
   });
 });

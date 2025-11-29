@@ -198,3 +198,12 @@ export async function getStats(): Promise<{
   return fetchApi('/stats');
 }
 
+// ========== DEMO ==========
+
+export async function resetDemo(): Promise<{
+  incidents: number;
+  rescuers: number;
+}> {
+  return fetchApi('/reset', { method: 'POST' });
+}
+
